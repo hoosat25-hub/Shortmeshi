@@ -374,7 +374,7 @@
                frameAge: lastFrame ? performance.now() - lastFrame : null,
                leaderInfo: readLeader() };
     },
-    version: 'perf-9'
+    version: 'perf-11'
   };
   /* Optional on-screen diagnostics: open the app with ?diag=1.
      Also POSTs a snapshot to a local debug listener (port 4180) so the exact
@@ -389,17 +389,14 @@
       return st;
     } catch (e) { return null; }
   }
-  function maybeSample() {
-    if (performance.now() - lastSampleAt < 800) return;
-    lastSampleAt = performance.now();
-    lastSampleDraws = draws;
+  function samplePixels() {
     var cv = document.getElementById('viewport-canvas');
-    if (!cv) return;
+    if (!cv) return { err: 'no canvas' };
     try {
       var gl = cv.getContext('webgl2');
-      if (!gl) { sample = { err: 'no gl' }; return; }
+      if (!gl) return { err: 'no gl' };
       var w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
-      if (!w || !h) { sample = { w: w, h: h, px: [] }; return; }
+      if (!w || !h) return { w: w, h: h, px: [] };
       var pts = [], p = new Uint8Array(4);
       for (var gy = 0; gy < 5; gy++) {
         for (var gx = 0; gx < 5; gx++) {
@@ -409,14 +406,21 @@
           pts.push([p[0], p[1], p[2]]);
         }
       }
-      sample = { w: w, h: h, px: pts };
-    } catch (e) { sample = { err: String(e) }; }
+      return { w: w, h: h, px: pts };
+    } catch (e) { return { err: String(e) }; }
   }
-  function nonBackground() {
-    if (!sample || !sample.px) return -1;
+  function maybeSample() {
+    if (performance.now() - lastSampleAt < 800) return;
+    lastSampleAt = performance.now();
+    lastSampleDraws = draws;
+    sample = samplePixels();
+  }
+  function nonBackground(s) {
+    s = s || sample;
+    if (!s || !s.px) return -1;
     var n = 0;
-    for (var i = 0; i < sample.px.length; i++) {
-      var c = sample.px[i];
+    for (var i = 0; i < s.px.length; i++) {
+      var c = s.px[i];
       if (Math.abs(c[0] - 14) + Math.abs(c[1] - 15) + Math.abs(c[2] - 20) > 40) n++;
     }
     return n;
@@ -446,42 +450,73 @@
   }
   var diagEl = null;
   function diagTick() {
-    if (!diagEl || !diagEl.parentNode) {
-      diagEl = document.createElement('pre');
-      diagEl.id = 'px-diag';
-      diagEl.style.cssText = 'position:fixed;left:8px;bottom:96px;z-index:1300;margin:0;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.84);color:#9fe8d8;font:10px/1.45 ui-monospace,monospace;white-space:pre;pointer-events:none;max-width:calc(100% - 16px);border:1px solid #1e4a44;';
-      document.body.appendChild(diagEl);
-    }
-    var cv = document.getElementById('viewport-canvas');
-    var rect = cv && cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
-    var st = readScene();
-    var objs = (st && st.objects) || [];
-    var o = objs.find(function (x) { return x.id === (st && st.selectedId); });
-    var age = lastFrame ? Math.round(performance.now() - lastFrame) : -1;
-    var lines = [
-      '__perf ' + (window.__perf ? window.__perf.version : '?') + ' · ' + (lite ? 'lite' : 'full'),
-      'frames ' + frames + ' · age ' + age + 'ms · draws ' + draws + ' · nonbg ' + nonBackground() + '/25',
-      'gl ' + (glLost ? 'LOST' : 'ok') + ' · err ' + frameErrors + ' · parked ' + parked.length + ' · inflight ' + inflight,
-      'canvas ' + (rect ? Math.round(rect.width) + 'x' + Math.round(rect.height) : '?') +
-        ' · buf ' + (cv ? cv.width + 'x' + cv.height : '?'),
-      'objs ' + objs.length + ' · sel ' + (o ? o.type : '-')
-    ];
-    if (o) lines.push('sel pos ' + o.position.map(function (v) { return v.toFixed(2); }).join(',') +
-                      ' scale ' + o.scale.map(function (v) { return v.toFixed(2); }).join(',') +
-                      ' vis ' + (o.visible ? 1 : 0) + (o.timelineHidden ? ' hidden' : ''));
-    diagEl.textContent = lines.join('\n');
+    /* Headless: never draw an overlay on the canvas. Snapshot goes to the local
+       listener on port 4180 only, so the viewport stays clean. */
     var now = performance.now();
     if (now - lastPostAt > 1500) {
       lastPostAt = now;
       postSnapshot();
     }
-    setTimeout(diagTick, 500);
+    setTimeout(diagTick, 1000);
   }
   function postSnapshot() {
     try {
       var body = JSON.stringify(snapshot());
       if (window.fetch) {
         window.fetch('http://127.0.0.1:4180/diag', { method: 'POST', body: body,
+          headers: { 'Content-Type': 'application/json' } }).catch(function () {});
+      }
+    } catch (e) {}
+  }
+  function describeEl(el) {
+    if (!el) return '?';
+    var tag = (el.tagName || '?').toLowerCase();
+    var id = el.id ? '#' + el.id : '';
+    var cls = '';
+    try {
+      if (typeof el.className === 'string' && el.className.trim()) {
+        cls = '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.');
+      }
+    } catch (e) {}
+    var txt = '';
+    try { txt = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 28); } catch (e) {}
+    return tag + id + cls + (txt ? ' "' + txt + '"' : '');
+  }
+  /* What is painted on top of the viewport right now? If something opaque
+     covers the canvas the renderer can be perfectly healthy and the screen
+     still looks black. */
+  function coverProbe() {
+    var cv = document.getElementById('viewport-canvas');
+    if (!cv || !cv.getBoundingClientRect) return null;
+    var r = cv.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    var cx = Math.round(r.left + r.width / 2);
+    var cy = Math.round(r.top + r.height / 2);
+    var top = null;
+    try { top = document.elementFromPoint(cx, cy); } catch (e) {}
+    var cs = null;
+    try { cs = cv.ownerDocument.defaultView.getComputedStyle(cv); } catch (e) {}
+    return {
+      top: describeEl(top),
+      topIsCanvas: top === cv,
+      cvOpacity: cs && cs.opacity,
+      cvVisibility: cs && cs.visibility,
+      cvDisplay: cs && cs.display
+    };
+  }
+  function clickSnap(tag, target, f0, s) {
+    try {
+      var snap = snapshot();
+      snap.evt = tag;
+      snap.target = target;
+      snap.framesBefore = f0;
+      snap.framesAfter = frames;
+      snap.pxClick = s;
+      snap.pxNonBgClick = nonBackground(s);
+      snap.cover = coverProbe();
+      if (window.fetch) {
+        window.fetch('http://127.0.0.1:4180/diag', { method: 'POST',
+          body: JSON.stringify(snap),
           headers: { 'Content-Type': 'application/json' } }).catch(function () {});
       }
     } catch (e) {}
@@ -493,6 +528,14 @@
     [2000, 4500, 7500].forEach(function (ms) {
       setTimeout(function () { postSnapshot(); }, ms);
     });
+    /* Click diagnostics: capture the state right after a UI interaction so
+       "click -> black screen" can be told apart from "buffer cleared". */
+    document.addEventListener('pointerup', function (e) {
+      var target = describeEl(e.target);
+      var f0 = frames;
+      setTimeout(function () { clickSnap('click+80ms', target, f0, samplePixels()); }, 80);
+      setTimeout(function () { clickSnap('click+800ms', target, f0, samplePixels()); }, 800);
+    }, true);
   }
 
   console.log('[perf] ready —', lite ? 'lite mode, 30fps cap' : 'full mode',

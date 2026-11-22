@@ -564,8 +564,14 @@ export class GLRenderer {
 			// MSAA is a huge fill-rate cost on low-end mobile GPUs; keep it for desktop only.
 			antialias: !coarse && !lowEnd,
 			alpha: false,
-			// Not needed for this app: screenshots render + read back synchronously.
-			preserveDrawingBuffer: false,
+			/* MUST stay true. This app draws on demand (dirty flag), not every
+			   frame. With preserveDrawingBuffer:false, Android Chrome throws away
+			   the canvas' compositor texture whenever the layer tree changes —
+			   which happens on every click that opens a panel/popup — and the
+			   viewport goes pure black until something forces a redraw (e.g. a
+			   resize). Preserving the buffer costs a little memory and keeps the
+			   last frame compositable. */
+			preserveDrawingBuffer: true,
 			depth: true,
 			powerPreference: 'high-performance',
 		});

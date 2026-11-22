@@ -42,6 +42,7 @@
   var parked = [];
   var lastRun = null;   // last callback wrapper that actually ran
   var inflight = 0;     // callbacks currently scheduled with the real rAF
+  var frameErrors = 0;  // runtime errors caught inside the render loop
 
   function readLeader() {
     try { return JSON.parse(localStorage.getItem(KEY) || 'null'); }
@@ -101,6 +102,57 @@
     if (b) b.remove();
   }
 
+  /* ---------------------------------------------------------- GPU recovery */
+  var glLost = false;
+  function showGlReset(msg) {
+    if (document.getElementById('px-gl-reset')) return;
+    var b = document.createElement('div');
+    b.id = 'px-gl-reset';
+    b.setAttribute('data-testid', 'gl-context-lost');
+    b.style.cssText = 'position:fixed;left:8px;right:8px;top:64px;z-index:1200;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:#3a1216;color:#ffd9d9;font:13px/1.35 system-ui;border:1px solid #7a2a33;box-shadow:0 8px 26px rgba(0,0,0,.55);';
+    var t = document.createElement('span');
+    t.textContent = msg;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Reload';
+    btn.style.cssText = 'margin-left:auto;flex:none;height:34px;padding:0 14px;border:0;border-radius:9px;background:#ff6b6b;color:#2a0505;font-weight:800;';
+    btn.addEventListener('click', function () { location.reload(); });
+    b.appendChild(t); b.appendChild(btn);
+    document.body.appendChild(b);
+  }
+  function showFrameError(err) {
+    if (document.getElementById('px-frame-err')) return;
+    var b = document.createElement('div');
+    b.id = 'px-frame-err';
+    b.setAttribute('data-testid', 'frame-error');
+    b.style.cssText = 'position:fixed;left:8px;right:8px;top:64px;z-index:1199;display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;background:#3a2c10;color:#ffe9b8;font:12px/1.4 ui-monospace,monospace;border:1px solid #7a5a1c;';
+    var t = document.createElement('span');
+    t.textContent = '3D error: ' + (err && err.message ? err.message : String(err)) + ' — app chalta rahega.';
+    var x = document.createElement('button');
+    x.type = 'button';
+    x.textContent = '×';
+    x.style.cssText = 'margin-left:auto;flex:none;width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:#ffe9b8;font-size:18px;';
+    x.addEventListener('click', function () { b.remove(); });
+    b.appendChild(t); b.appendChild(x);
+    document.body.appendChild(b);
+  }
+  /* Android drops the WebGL context under GPU pressure / too many open tabs.
+     The bundle never listens for it, so the canvas stays black for good.
+     Catch it and tell the user to reload instead of looking "frozen". */
+  function watchGlContext() {
+    var cv = document.getElementById('viewport-canvas');
+    if (!cv || !cv.addEventListener) return;
+    cv.addEventListener('webglcontextlost', function (ev) {
+      glLost = true;
+      try { ev.preventDefault(); } catch (e) {}
+      showGlReset('3D GPU context reset ho gaya. Purane tabs band karo, phir Reload dabao.');
+    }, false);
+    cv.addEventListener('webglcontextrestored', function () {
+      showGlReset('GPU context restore hua, par engine ko reload chahiye. Reload dabao.');
+    }, false);
+  }
+  watchGlContext();
+
   /* Throttled rAF: one active tab only, ~30fps on low-end.
    * Never drop a callback without remembering it — see the note above. */
   var ids = new Map();     // real rAF id -> wrapper (so cancel can settle it)
@@ -132,7 +184,19 @@
         return;
       }
       lastFrame = ts;
-      cb(ts);
+      /* One thrown frame must not stop the whole app. The loop reschedules
+         itself from inside this callback, so a throw would kill it forever
+         (frozen viewport). Keep the chain alive and log the first error. */
+      try {
+        cb(ts);
+      } catch (err) {
+        frameErrors++;
+        if (frameErrors === 1) {
+          console.error('[perf] frame error (loop kept alive):', err);
+          showFrameError(err);
+        }
+        if (inflight === 0) arm(run);        // callback died before rescheduling
+      }
     }
     return arm(run);
   };
@@ -215,10 +279,11 @@
     state: function () {
       return { leader: leader, paused: paused, lowEnd: lowEnd, lite: lite,
                minFrame: minFrame, parked: parked.length, inflight: inflight,
+               frameErrors: frameErrors, glLost: glLost,
                frameAge: lastFrame ? performance.now() - lastFrame : null,
                leaderInfo: readLeader() };
     },
-    version: 'perf-4'
+    version: 'perf-5'
   };
   console.log('[perf] ready —', lite ? 'lite mode, 30fps cap' : 'full mode',
               leader ? 'leader' : 'follower (paused)');

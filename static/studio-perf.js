@@ -43,6 +43,11 @@
   var lastRun = null;   // last callback wrapper that actually ran
   var inflight = 0;     // callbacks currently scheduled with the real rAF
   var frameErrors = 0;  // runtime errors caught inside the render loop
+  var frames = 0;       // frame callbacks actually executed
+  var draws = 0;        // WebGL clear/draw calls seen (renderer activity)
+  var lastDrawAt = 0;
+  var kickTries = 0;
+  var DIAG = /[?&]diag=1/.test(location.search || '');
 
   function readLeader() {
     try { return JSON.parse(localStorage.getItem(KEY) || 'null'); }
@@ -73,6 +78,10 @@
       try { arm(runs[i]); }
       catch (e) { /* keep the rest */ }
     }
+    /* Coming back from background, Android may have dropped the canvas'
+       compositor layer. The loop is idle (dirty flag false), so re-arming it
+       alone never redraws -> permanent black viewport. Ask for a real frame. */
+    kickSoon();
   }
   function pause() {
     if (paused) return;
@@ -157,6 +166,69 @@
    * Never drop a callback without remembering it — see the note above. */
   var ids = new Map();     // real rAF id -> wrapper (so cancel can settle it)
 
+  /* Track whether the renderer is actually touching the canvas. Android can
+     drop the compositor layer of a WebGL canvas after the app is backgrounded;
+     with preserveDrawingBuffer:false the canvas then comes back pure black even
+     though the loop is healthy, until something requests a new frame. */
+  function noteDraw() {
+    draws++;
+    lastDrawAt = performance.now();
+    kickTries = 0;
+  }
+  function patchDraws() {
+    try {
+      var P = window.WebGL2RenderingContext && window.WebGL2RenderingContext.prototype;
+      if (!P) return;
+      ['clear', 'drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced'].forEach(function (m) {
+        var orig = P[m];
+        if (typeof orig !== 'function' || orig.__pxCounted) return;
+        var wrapped = function () { noteDraw(); return orig.apply(this, arguments); };
+        wrapped.__pxCounted = true;
+        P[m] = wrapped;
+      });
+    } catch (e) {}
+  }
+  patchDraws();
+  lastDrawAt = performance.now();
+
+  function canvasArea() {
+    var cv = document.getElementById('viewport-canvas');
+    if (!cv || !cv.getBoundingClientRect) return 0;
+    var r = cv.getBoundingClientRect();
+    return (r.width || 0) * (r.height || 0);
+  }
+  function kickRedraw() {
+    var cv = document.getElementById('viewport-canvas');
+    if (!cv || !cv.dispatchEvent) return;
+    try {
+      /* The wheel handler only calls _e() (request a frame); deltaY 0 leaves
+         the camera exactly where it is. _e() sets the dirty flag, so the next
+         idle frame actually calls the renderer instead of skipping it. */
+      cv.dispatchEvent(new window.WheelEvent('wheel', { deltaY: 0, bubbles: true, cancelable: true }));
+      return true;
+    } catch (e) { return false; }
+  }
+  /* After a resume the layout/first frame may not be ready yet; retry a few
+     times instead of waiting for the 2s watchdog. */
+  var kickTimers = [];
+  function kickSoon() {
+    for (var i = 0; i < kickTimers.length; i++) clearTimeout(kickTimers[i]);
+    kickTimers = [];
+    [0, 250, 900, 2000].forEach(function (ms) {
+      kickTimers.push(setTimeout(function () { kickRedraw(); }, ms));
+    });
+  }
+  /* If the canvas has CSS size but a 0-sized drawing buffer, the renderer is
+     drawing into nothing. Nudging the CSS size makes the bundle's
+     ResizeObserver run Ve(), which restores the buffer. */
+  function nudgeCanvasSize(cv) {
+    try {
+      var prev = cv.style.width;
+      cv.style.width = 'calc(100% - 1px)';
+      setTimeout(function () { cv.style.width = prev || ''; }, 80);
+    } catch (e) {}
+  }
+
   function arm(run) {
     var id = realRAF(run);
     ids.set(id, run);
@@ -184,6 +256,7 @@
         return;
       }
       lastFrame = ts;
+      frames++;
       /* One thrown frame must not stop the whole app. The loop reschedules
          itself from inside this callback, so a throw would kill it forever
          (frozen viewport). Keep the chain alive and log the first error. */
@@ -226,6 +299,13 @@
   claim(isVisible());
   syncVisibility();
   document.addEventListener('visibilitychange', syncVisibility);
+  /* Android/Chrome can restore a page from the back-forward cache or fire focus
+     without a visibilitychange. Both need a redraw, not just a resumed loop. */
+  window.addEventListener('pageshow', function () { claim(true); resume(); kickSoon(); });
+  window.addEventListener('focus', function () {
+    if (!paused) kickRedraw();
+    else { claim(true); resume(); }
+  });
   // Any real tap on a paused tab immediately wakes it.
   document.addEventListener('pointerdown', function () {
     if (paused) { claim(true); resume(); }
@@ -247,6 +327,21 @@
        running a second loop in parallel with a live one. */
     if (lastRun && inflight === 0 && lastFrame && performance.now() - lastFrame > 2500) {
       arm(lastRun);
+    }
+    /* Redraw watchdog: visible canvas with real area but no clear/draw for
+       2.5s means the compositor layer was dropped or a redraw was missed.
+       Ask for one frame; if that keeps failing, tell the user to reload. */
+    var cv = document.getElementById('viewport-canvas');
+    if (cv && canvasArea() > 100) {
+      if ((cv.width || 0) < 2 || (cv.height || 0) < 2) nudgeCanvasSize(cv);
+      if (performance.now() - lastDrawAt > 2500) {
+        if (kickTries < 3) {
+          kickTries++;
+          kickRedraw();
+        } else if (!glLost) {
+          showGlReset('3D view draw nahi ho raha. Pehle Save karo, phir Reload dabao.');
+        }
+      }
     }
   }, 2000);
 
@@ -280,11 +375,51 @@
       return { leader: leader, paused: paused, lowEnd: lowEnd, lite: lite,
                minFrame: minFrame, parked: parked.length, inflight: inflight,
                frameErrors: frameErrors, glLost: glLost,
+               frames: frames, draws: draws,
                frameAge: lastFrame ? performance.now() - lastFrame : null,
                leaderInfo: readLeader() };
     },
-    version: 'perf-5'
+    version: 'perf-6'
   };
+  /* Optional on-screen diagnostics: open the app with ?diag=1 */
+  var diagEl = null;
+  function diagTick() {
+    if (!diagEl || !diagEl.parentNode) {
+      diagEl = document.createElement('pre');
+      diagEl.id = 'px-diag';
+      diagEl.style.cssText = 'position:fixed;left:8px;bottom:96px;z-index:1300;margin:0;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.84);color:#9fe8d8;font:10px/1.45 ui-monospace,monospace;white-space:pre;pointer-events:none;max-width:calc(100% - 16px);border:1px solid #1e4a44;';
+      document.body.appendChild(diagEl);
+    }
+    var cv = document.getElementById('viewport-canvas');
+    var rect = cv && cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
+    var objs = 0, sel = '-';
+    try {
+      var t = window.__toon;
+      if (t && t.sceneStore) {
+        var st;
+        var un = t.sceneStore.subscribe(function (v) { st = v; });
+        un();
+        objs = (st.objects || []).length;
+        var o = (st.objects || []).find(function (x) { return x.id === st.selectedId; });
+        sel = o ? o.type : '-';
+      }
+    } catch (e) {}
+    var age = lastFrame ? Math.round(performance.now() - lastFrame) : -1;
+    diagEl.textContent = [
+      '__perf ' + (window.__perf ? window.__perf.version : '?') + ' · ' + (lite ? 'lite' : 'full'),
+      'frames ' + frames + ' · age ' + age + 'ms · draws ' + draws,
+      'gl ' + (glLost ? 'LOST' : 'ok') + ' · err ' + frameErrors + ' · parked ' + parked.length + ' · inflight ' + inflight,
+      'canvas ' + (rect ? Math.round(rect.width) + 'x' + Math.round(rect.height) : '?') +
+        ' · buf ' + (cv ? cv.width + 'x' + cv.height : '?'),
+      'objs ' + objs + ' · sel ' + sel
+    ].join('\n');
+    setTimeout(diagTick, 500);
+  }
+  if (DIAG) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', diagTick);
+    else diagTick();
+  }
+
   console.log('[perf] ready —', lite ? 'lite mode, 30fps cap' : 'full mode',
               leader ? 'leader' : 'follower (paused)');
 })();

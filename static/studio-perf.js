@@ -6,12 +6,18 @@
  *   2. Even a single tab renders far more frames than a phone needs.
  *
  * This module:
- *   - elects exactly ONE active tab via a localStorage heartbeat. Newest tab
- *     wins; older tabs pause their rAF loop and show a small "take over" bar.
+ *   - elects exactly ONE active tab via a localStorage heartbeat.
  *   - caps the render loop at ~30 fps on low-end/coarse-pointer devices.
  *   - caps devicePixelRatio to 1 and turns off heavy overlays there.
  *
- * Loaded after studio-pro-bundle.js (before/after the other overrides is fine).
+ * IMPORTANT: the app's render loop is a self-rescheduling rAF chain (the next
+ * frame is requested from inside the current frame). Dropping a scheduled
+ * callback therefore kills the loop permanently — that was the cause of the
+ * frozen / blank viewport after switching apps or tabs. This version never
+ * drops the chain: while paused it parks the pending callbacks and resume()
+ * restarts them, plus a watchdog revives a chain that somehow went quiet.
+ *
+ * Loaded before studio-pro-bundle.js so the bundle captures this rAF.
  */
 (function () {
   'use strict';
@@ -30,6 +36,12 @@
   var minFrame = lite ? 33 : 0;
   var realRAF = window.requestAnimationFrame.bind(window);
   var realCAF = window.cancelAnimationFrame.bind(window);
+
+  /* Callbacks that were scheduled but could not run because the tab paused.
+     They are re-armed on resume, which is what keeps the render loop alive. */
+  var parked = [];
+  var lastRun = null;   // last callback wrapper that actually ran
+  var inflight = 0;     // callbacks currently scheduled with the real rAF
 
   function readLeader() {
     try { return JSON.parse(localStorage.getItem(KEY) || 'null'); }
@@ -50,15 +62,16 @@
     }
     return leader;
   }
-  function wakeBundle() {
-    // The bundle wakes its render loop on a resize / pointer event.
-    try { window.dispatchEvent(new window.Event('resize')); } catch (e) {}
-  }
   function resume() {
     if (!paused) return;
     paused = false;
-    wakeBundle();
     removeBanner();
+    var runs = parked;
+    parked = [];
+    for (var i = 0; i < runs.length; i++) {
+      try { arm(runs[i]); }
+      catch (e) { /* keep the rest */ }
+    }
   }
   function pause() {
     if (paused) return;
@@ -88,20 +101,49 @@
     if (b) b.remove();
   }
 
-  /* Throttled rAF: one active tab only, ~30fps on low-end. */
+  /* Throttled rAF: one active tab only, ~30fps on low-end.
+   * Never drop a callback without remembering it — see the note above. */
+  var ids = new Map();     // real rAF id -> wrapper (so cancel can settle it)
+
+  function arm(run) {
+    var id = realRAF(run);
+    ids.set(id, run);
+    run._id = id;
+    inflight++;
+    return id;
+  }
+  function disarm(run) {
+    if (!run._id) return;
+    ids.delete(run._id);
+    run._id = 0;
+    inflight--;
+  }
+
   window.requestAnimationFrame = function (cb) {
-    if (paused) return 0;
-    return realRAF(function (ts) {
-      if (paused) return;                   // loop stops; resume() re-wakes it
-      if (minFrame && ts - lastFrame < minFrame) {
-        window.requestAnimationFrame(cb);   // try the next vsync
+    function run(ts) {
+      disarm(run);
+      if (paused) {
+        if (parked.indexOf(run) < 0) parked.push(run);
+        return;                              // resume() re-arms this callback
+      }
+      lastRun = run;
+      if (minFrame && lastFrame && ts - lastFrame < minFrame) {
+        arm(run);                            // try the next vsync
         return;
       }
       lastFrame = ts;
       cb(ts);
-    });
+    }
+    return arm(run);
   };
-  window.cancelAnimationFrame = function (id) { return realCAF(id); };
+  window.cancelAnimationFrame = function (id) {
+    var run = ids.get(id);
+    if (run) {
+      ids.delete(id);
+      if (run._id === id) { run._id = 0; inflight--; }
+    }
+    return realCAF(id);
+  };
 
   function isVisible() {
     return document.visibilityState !== 'hidden' && !document.hidden;
@@ -121,19 +163,26 @@
   syncVisibility();
   document.addEventListener('visibilitychange', syncVisibility);
   // Any real tap on a paused tab immediately wakes it.
-  // Never wake the bundle on every tap — that caused resize/recalc thrash.
   document.addEventListener('pointerdown', function () {
     if (paused) { claim(true); resume(); }
   }, true);
 
   setInterval(function () {
     if (!isVisible()) { pause(); return; }
+    if (paused) { claim(true); resume(); }
     var cur = readLeader();
     if (!leader || !cur || cur.id !== myId) {
       claim(true);
       resume();
     } else if (Date.now() - cur.ts > 1500) {
       writeLeader(cur.gen || 1);
+    }
+    /* Watchdog: if the visible tab has not rendered a frame for 2.5s and no
+       frame is scheduled at all, the chain died somehow — re-arm the last
+       callback instead of staying blank. The inflight guard prevents ever
+       running a second loop in parallel with a live one. */
+    if (lastRun && inflight === 0 && lastFrame && performance.now() - lastFrame > 2500) {
+      arm(lastRun);
     }
   }, 2000);
 
@@ -165,9 +214,11 @@
     pause: pause, resume: resume, takeover: function () { claim(true); resume(); },
     state: function () {
       return { leader: leader, paused: paused, lowEnd: lowEnd, lite: lite,
-               minFrame: minFrame, leaderInfo: readLeader() };
+               minFrame: minFrame, parked: parked.length, inflight: inflight,
+               frameAge: lastFrame ? performance.now() - lastFrame : null,
+               leaderInfo: readLeader() };
     },
-    version: 'perf-3'
+    version: 'perf-4'
   };
   console.log('[perf] ready —', lite ? 'lite mode, 30fps cap' : 'full mode',
               leader ? 'leader' : 'follower (paused)');

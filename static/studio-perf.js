@@ -48,6 +48,13 @@
   var lastDrawAt = 0;
   var kickTries = 0;
   var DIAG = /[?&]diag=1/.test(location.search || '');
+  /* Local debugging only: report scene/pixel snapshots to a listener on 4180
+     so the exact state can be read from the terminal (no screenshots). */
+  var REPORT = DIAG || /^(127\.0\.0\.1|localhost)$/.test(location.hostname || '');
+  var sample = null;          // last WebGL pixel read (diag only)
+  var lastSampleAt = 0;
+  var lastSampleDraws = -1;
+  var lastPostAt = 0;
 
   function readLeader() {
     try { return JSON.parse(localStorage.getItem(KEY) || 'null'); }
@@ -270,6 +277,9 @@
         }
         if (inflight === 0) arm(run);        // callback died before rescheduling
       }
+      /* Same frame, after the renderer ran: the drawing buffer is still
+         intact here (preserveDrawingBuffer is false). */
+      if (REPORT && draws !== lastSampleDraws) maybeSample();
     }
     return arm(run);
   };
@@ -345,28 +355,13 @@
     }
   }, 2000);
 
-  /* Low-end specifics: 1x DPR + no overlay clutter. */
+  /* Low-end specifics: cap the pixel ratio ONLY.
+     Do NOT change shading or switch overlays (grid/axes) off: doing that made
+     the viewport look blank and removed the grid the user expects to see. */
   if (lite) {
     try {
       Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true });
     } catch (e) {}
-    setTimeout(function () {
-      try { window.dispatchEvent(new window.Event('resize')); } catch (e) {}
-      try {
-        var t = window.__toon;
-        if (!t || !t.viewportStore) return;
-        var vp = t.viewportStore;
-        var state;
-        var un = vp.subscribe(function (v) { state = v; });
-        un();
-        if (state && state.shadingMode !== 'solid' && vp.setShadingMode) vp.setShadingMode('solid');
-        if (state && state.overlays) {
-          ['grid', 'axes', 'bounds', 'normals'].forEach(function (k) {
-            if (state.overlays[k] && vp.toggleOverlay) vp.toggleOverlay(k);
-          });
-        }
-      } catch (e) {}
-    }, 200);
   }
 
   window.__perf = {
@@ -379,9 +374,76 @@
                frameAge: lastFrame ? performance.now() - lastFrame : null,
                leaderInfo: readLeader() };
     },
-    version: 'perf-6'
+    version: 'perf-9'
   };
-  /* Optional on-screen diagnostics: open the app with ?diag=1 */
+  /* Optional on-screen diagnostics: open the app with ?diag=1.
+     Also POSTs a snapshot to a local debug listener (port 4180) so the exact
+     scene/camera-independent state can be inspected without screenshots. */
+  function readScene() {
+    try {
+      var t = window.__toon;
+      if (!t || !t.sceneStore) return null;
+      var st;
+      var un = t.sceneStore.subscribe(function (v) { st = v; });
+      un();
+      return st;
+    } catch (e) { return null; }
+  }
+  function maybeSample() {
+    if (performance.now() - lastSampleAt < 800) return;
+    lastSampleAt = performance.now();
+    lastSampleDraws = draws;
+    var cv = document.getElementById('viewport-canvas');
+    if (!cv) return;
+    try {
+      var gl = cv.getContext('webgl2');
+      if (!gl) { sample = { err: 'no gl' }; return; }
+      var w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+      if (!w || !h) { sample = { w: w, h: h, px: [] }; return; }
+      var pts = [], p = new Uint8Array(4);
+      for (var gy = 0; gy < 5; gy++) {
+        for (var gx = 0; gx < 5; gx++) {
+          gl.readPixels(Math.min(w - 1, Math.floor(w * (gx + 0.5) / 5)),
+                        Math.min(h - 1, Math.floor(h * (gy + 0.5) / 5)),
+                        1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p);
+          pts.push([p[0], p[1], p[2]]);
+        }
+      }
+      sample = { w: w, h: h, px: pts };
+    } catch (e) { sample = { err: String(e) }; }
+  }
+  function nonBackground() {
+    if (!sample || !sample.px) return -1;
+    var n = 0;
+    for (var i = 0; i < sample.px.length; i++) {
+      var c = sample.px[i];
+      if (Math.abs(c[0] - 14) + Math.abs(c[1] - 15) + Math.abs(c[2] - 20) > 40) n++;
+    }
+    return n;
+  }
+  function snapshot() {
+    var st = readScene();
+    var objs = (st && st.objects) || [];
+    return {
+      v: window.__perf.version,
+      perf: window.__perf.state(),
+      url: location.href,
+      canvas: (function () {
+        var cv = document.getElementById('viewport-canvas');
+        if (!cv) return null;
+        var r = cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
+        return { cssW: r && r.width, cssH: r && r.height, bufW: cv.width, bufH: cv.height };
+      })(),
+      pxNonBg: nonBackground(),
+      px: sample,
+      selectedId: st && st.selectedId,
+      objects: objs.map(function (o) {
+        return { id: o.id, type: o.type, pos: o.position, scale: o.scale,
+                 visible: o.visible, hidden: !!o.timelineHidden,
+                 opacity: o.material && o.material.opacity };
+      })
+    };
+  }
   var diagEl = null;
   function diagTick() {
     if (!diagEl || !diagEl.parentNode) {
@@ -392,32 +454,45 @@
     }
     var cv = document.getElementById('viewport-canvas');
     var rect = cv && cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
-    var objs = 0, sel = '-';
-    try {
-      var t = window.__toon;
-      if (t && t.sceneStore) {
-        var st;
-        var un = t.sceneStore.subscribe(function (v) { st = v; });
-        un();
-        objs = (st.objects || []).length;
-        var o = (st.objects || []).find(function (x) { return x.id === st.selectedId; });
-        sel = o ? o.type : '-';
-      }
-    } catch (e) {}
+    var st = readScene();
+    var objs = (st && st.objects) || [];
+    var o = objs.find(function (x) { return x.id === (st && st.selectedId); });
     var age = lastFrame ? Math.round(performance.now() - lastFrame) : -1;
-    diagEl.textContent = [
+    var lines = [
       '__perf ' + (window.__perf ? window.__perf.version : '?') + ' · ' + (lite ? 'lite' : 'full'),
-      'frames ' + frames + ' · age ' + age + 'ms · draws ' + draws,
+      'frames ' + frames + ' · age ' + age + 'ms · draws ' + draws + ' · nonbg ' + nonBackground() + '/25',
       'gl ' + (glLost ? 'LOST' : 'ok') + ' · err ' + frameErrors + ' · parked ' + parked.length + ' · inflight ' + inflight,
       'canvas ' + (rect ? Math.round(rect.width) + 'x' + Math.round(rect.height) : '?') +
         ' · buf ' + (cv ? cv.width + 'x' + cv.height : '?'),
-      'objs ' + objs + ' · sel ' + sel
-    ].join('\n');
+      'objs ' + objs.length + ' · sel ' + (o ? o.type : '-')
+    ];
+    if (o) lines.push('sel pos ' + o.position.map(function (v) { return v.toFixed(2); }).join(',') +
+                      ' scale ' + o.scale.map(function (v) { return v.toFixed(2); }).join(',') +
+                      ' vis ' + (o.visible ? 1 : 0) + (o.timelineHidden ? ' hidden' : ''));
+    diagEl.textContent = lines.join('\n');
+    var now = performance.now();
+    if (now - lastPostAt > 1500) {
+      lastPostAt = now;
+      postSnapshot();
+    }
     setTimeout(diagTick, 500);
+  }
+  function postSnapshot() {
+    try {
+      var body = JSON.stringify(snapshot());
+      if (window.fetch) {
+        window.fetch('http://127.0.0.1:4180/diag', { method: 'POST', body: body,
+          headers: { 'Content-Type': 'application/json' } }).catch(function () {});
+      }
+    } catch (e) {}
   }
   if (DIAG) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', diagTick);
     else diagTick();
+  } else if (REPORT) {
+    [2000, 4500, 7500].forEach(function (ms) {
+      setTimeout(function () { postSnapshot(); }, ms);
+    });
   }
 
   console.log('[perf] ready —', lite ? 'lite mode, 30fps cap' : 'full mode',

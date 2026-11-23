@@ -374,7 +374,7 @@
                frameAge: lastFrame ? performance.now() - lastFrame : null,
                leaderInfo: readLeader() };
     },
-    version: 'perf-11'
+    version: 'perf-13'
   };
   /* Optional on-screen diagnostics: open the app with ?diag=1.
      Also POSTs a snapshot to a local debug listener (port 4180) so the exact
@@ -438,6 +438,7 @@
         var r = cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
         return { cssW: r && r.width, cssH: r && r.height, bufW: cv.width, bufH: cv.height };
       })(),
+      layout: layout(),
       pxNonBg: nonBackground(),
       px: sample,
       selectedId: st && st.selectedId,
@@ -504,6 +505,35 @@
       cvDisplay: cs && cs.display
     };
   }
+  function rectOf(id) {
+    var el = document.getElementById(id);
+    if (!el || !el.getBoundingClientRect) return null;
+    var r = el.getBoundingClientRect();
+    return { w: Math.round(r.width), h: Math.round(r.height),
+             t: Math.round(r.top), b: Math.round(r.bottom) };
+  }
+  /* Layout state: the viewport collapses to height 0 when --dh (dock height)
+     grows past the screen, which is what makes the screen look black. */
+  function layout() {
+    var root = document.documentElement;
+    var cs = null;
+    try { cs = getComputedStyle(root); } catch (e) {}
+    var dock = document.getElementById('dock');
+    return {
+      ih: window.innerHeight,
+      iw: window.innerWidth,
+      vvh: window.visualViewport ? Math.round(window.visualViewport.height) : null,
+      dh: cs ? cs.getPropertyValue('--dh').trim() : null,
+      cvBottom: (function () {
+        try { var c = getComputedStyle(document.getElementById('cv')); return c.bottom + '/' + c.top; } catch (e) { return null; }
+      })(),
+      app: rectOf('app'),
+      cv: rectOf('cv'),
+      dock: rectOf('dock'),
+      bodyCls: (document.body.className || '').slice(0, 120),
+      dockCls: dock ? (dock.className || '').slice(0, 120) : null
+    };
+  }
   function clickSnap(tag, target, f0, s) {
     try {
       var snap = snapshot();
@@ -514,6 +544,7 @@
       snap.pxClick = s;
       snap.pxNonBgClick = nonBackground(s);
       snap.cover = coverProbe();
+      snap.layout = layout();
       if (window.fetch) {
         window.fetch('http://127.0.0.1:4180/diag', { method: 'POST',
           body: JSON.stringify(snap),
@@ -528,14 +559,21 @@
     [2000, 4500, 7500].forEach(function (ms) {
       setTimeout(function () { postSnapshot(); }, ms);
     });
+    /* Keep a low-rate heartbeat while the tab is visible, so a "black screen"
+       report always has the layout numbers that explain it. */
+    setInterval(function () {
+      if (document.visibilityState === 'hidden') return;
+      postSnapshot();
+    }, 3000);
     /* Click diagnostics: capture the state right after a UI interaction so
        "click -> black screen" can be told apart from "buffer cleared". */
-    document.addEventListener('pointerup', function (e) {
+    function onPointer(e) {
       var target = describeEl(e.target);
       var f0 = frames;
-      setTimeout(function () { clickSnap('click+80ms', target, f0, samplePixels()); }, 80);
-      setTimeout(function () { clickSnap('click+800ms', target, f0, samplePixels()); }, 800);
-    }, true);
+      setTimeout(function () { clickSnap('down+80ms', target, f0, samplePixels()); }, 80);
+      setTimeout(function () { clickSnap('down+800ms', target, f0, samplePixels()); }, 800);
+    }
+    window.addEventListener('pointerdown', onPointer, true);
   }
 
   console.log('[perf] ready —', lite ? 'lite mode, 30fps cap' : 'full mode',

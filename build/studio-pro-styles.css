@@ -1835,3 +1835,18 @@ body.agent-tab-open.agent-preview-split #agent-split-toggle-btn,
   height: 11px !important;
   transform: rotate(180deg) !important;
 }
+
+/* =========================================================================
+   VIEWPORT COLLAPSE FIX
+   #dock is content-sized and was allowed to grow to calc(100vh - 44px).
+   Because #cv is pinned with `bottom: var(--dh)`, a tall dock collapsed the
+   3D viewport to 0px height -> the whole screen looked black until the dock
+   was resized by hand. Keep a real slice of viewport on screen at all times.
+   ========================================================================= */
+#dock:not(.agent-fullscreen-active):not(.agent-split-live) {
+  max-height: calc(100% - 224px) !important;
+}
+#cv {
+  /* Hard floor: even if --dh is stale/wrong, the canvas keeps real pixels. */
+  min-height: 168px !important;
+}

@@ -57,7 +57,13 @@
 		resizeFrame = requestAnimationFrame(() => {
 			resizeFrame = 0;
 			if (!dock) return;
-			document.documentElement.style.setProperty('--dh', `${Math.round(dock.getBoundingClientRect().height)}px`);
+			/* Clamp: the dock is content-sized and can momentarily measure taller
+			   than the screen. An unclamped --dh collapsed the 3D viewport to 0px
+			   (black screen) until the dock was resized by hand. Always keep a
+			   real slice of viewport on screen. */
+			const measured = Math.round(dock.getBoundingClientRect().height);
+			const max = Math.max(160, window.innerHeight - 224);
+			document.documentElement.style.setProperty('--dh', `${Math.min(Math.max(84, measured), max)}px`);
 		});
 	}
 

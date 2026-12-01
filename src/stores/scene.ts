@@ -44,17 +44,33 @@ import {
 import { presetById, presetToSlot, slotFromImage } from '../lib/materials';
 import { aspectPlaneScale, primeLayerTexture, textTextureDataUrl } from '../lib/media';
 import { bevelVertices, loopCut } from '../lib/topology';
-import { timelineStore, type AnimationSnapshot } from './timeline';
+import { timelineStore, type AnimationSnapshot, type KeyframeData } from './timeline';
 
 export interface CameraProps {
 	fov: number;
-	targetId: string | null;
-	targetOffset: [number, number, number];
-	trackingMode: 'none' | 'look_at' | 'follow' | 'orbit';
-	followDistance: number;
-	followHeight: number;
-	damping: number;
-	active: boolean;
+	near?: number;
+	far?: number;
+	ortho?: boolean;
+	orthoScale?: number;
+	trackingTargetId?: string | null;
+	targetId?: string | null;
+	targetOffset?: [number, number, number];
+	trackingMode?: 'none' | 'look_at' | 'follow' | 'orbit';
+	followDistance?: number;
+	followHeight?: number;
+	damping?: number;
+	active?: boolean;
+}
+
+/** Creation parameters persisted on an object so it can be recreated from UI. */
+export type CreationParams = Record<string, any>;
+
+export interface LightProps {
+	type: 'point' | 'sun' | 'spot' | 'area' | 'ambient' | string;
+	intensity: number;
+	color: string;
+	distance?: number;
+	angle?: number;
 }
 
 export interface Material {
@@ -101,6 +117,8 @@ export interface SceneObject {
 	parent?: string;
 	children: string[];
 	cameraProps?: CameraProps;
+	creationParams?: CreationParams;
+	lightProps?: LightProps;
 }
 
 export interface SceneState {
@@ -2496,11 +2514,11 @@ function createSceneStore() {
 
 				const evalMap = timelineStore.evaluate(splitTime, tl.easing);
 				const cutTransform = evalMap.get(id);
-				const cutPose = {
+				const cutPose: KeyframeData = {
 					time: splitTime,
-					position: cutTransform?.position ? [...cutTransform.position] as [number, number, number] : [...orig.position],
-					rotation: cutTransform?.rotation ? [...cutTransform.rotation] as [number, number, number] : [...orig.rotation],
-					scale: cutTransform?.scale ? [...cutTransform.scale] as [number, number, number] : [...orig.scale],
+					position: (cutTransform?.position ? [...cutTransform.position] : [...orig.position]) as [number, number, number],
+					rotation: (cutTransform?.rotation ? [...cutTransform.rotation] : [...orig.rotation]) as [number, number, number],
+					scale: (cutTransform?.scale ? [...cutTransform.scale] : [...orig.scale]) as [number, number, number],
 				};
 				if (!keysA.some((k) => Math.abs(k.time - splitTime) < 0.001)) keysA.push({ ...cutPose });
 				if (!keysB.some((k) => Math.abs(k.time - splitTime) < 0.001)) keysB.unshift({ ...cutPose });
@@ -2727,11 +2745,12 @@ function createSceneStore() {
 				} else if (state.elementMode === 'face') {
 					const fIdx = state.selectedFaces[0] ?? 0;
 					const face = mesh.faces[fIdx];
-					if (face && mesh.normals) {
-						const n0 = mesh.normals[face[0]];
+					const normals = mesh.normals;
+					if (face && normals) {
+						const n0 = normals[face[0]];
 						const matched: number[] = [];
 						mesh.faces.forEach((f, idx) => {
-							const n = mesh.normals[f[0]];
+							const n = normals[f[0]];
 							const dotProd = n0[0] * n[0] + n0[1] * n[1] + n0[2] * n[2];
 							if (dotProd > 0.85) matched.push(idx);
 						});

@@ -1,0 +1,9 @@
+[package]
+name = "toon_engine_wasm"
+version = "2.0.0"
+edition = "2021"
+description = "Spatial BVH sculpting, picking and delta-history engine for Toon Studio 3D"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"

@@ -7,3 +7,12 @@ playwright-report/
 build/_app/
 build/**/*.br
 build/**/*.gz
+target/
+
+# local agent/tool state (not app code)
+.agents/
+.opencode/
+skills-lock.json
+
+# vite config temp files
+vite.config.ts.timestamp-*.mjs

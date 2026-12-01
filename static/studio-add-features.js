@@ -64,9 +64,23 @@
     if (!panel) return null;
     var bar = document.getElementById('px-cross-bar');
     if (bar) return bar;
+    /* The bundle draws its own crossover strip for Add / All-in-One. Reuse it
+     * instead of stacking a second identical nav row on top of it. */
+    var nativeBar = panel.querySelector('.ap-crossover-bar');
+    if (nativeBar) {
+      CATS.forEach(function (c) {
+        var nb = nativeBar.querySelector('[data-cross-cat="' + c[0] + '"]');
+        if (nb && !nb.getAttribute('data-px-cross')) {
+          nb.setAttribute('data-px-cross', c[0]);
+        }
+      });
+      return nativeBar;
+    }
+    /* Single line only: the strip scrolls horizontally, it must never wrap to
+     * a second row (that left a half-empty band and ate viewport height). */
     bar = docEl('div', { id: 'px-cross-bar', class: 'ap-crossover-bar',
       'data-testid': 'px-crossover-bar' },
-      'display:flex;flex-wrap:wrap;gap:4px;padding:4px 6px;border-bottom:1px solid #232836;background:#0d0f14;');
+      'display:flex;flex-wrap:nowrap;align-items:center;gap:4px;padding:5px 6px;border-bottom:1px solid #232836;background:#0d0f14;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;');
     CATS.forEach(function (c) {
       var b = docEl('button', { type: 'button', class: 'ap-cross-pill' +
         (c[0] === ACTIVE ? ' on' : ''), 'data-px-cross': c[0], title: c[1] });

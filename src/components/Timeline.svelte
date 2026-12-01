@@ -2,7 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { ICONS } from '../lib/constants';
-	import { iconForType, sceneStore } from '../stores/scene';
+	import { iconForType, sceneStore, type SceneState } from '../stores/scene';
 	import {
 		MAX_TIMELINE_SECONDS,
 		timelineStore,
@@ -31,7 +31,7 @@
 	let renamingTrackId = $state<string | null>(null);
 	let renameDraft = $state('');
 
-	function requireSelectedObject(fn: (obj: NonNullable<ReturnType<typeof get<typeof sceneStore>>['objects'][number]>) => void) {
+	function requireSelectedObject(fn: (obj: SceneState['objects'][number]) => void) {
 		const st = get(sceneStore);
 		const obj = st.objects.find((o) => o.id === st.selectedId);
 		if (!obj) {

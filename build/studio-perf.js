@@ -137,20 +137,23 @@
     document.body.appendChild(b);
   }
   function showFrameError(err) {
-    if (document.getElementById('px-frame-err')) return;
-    var b = document.createElement('div');
-    b.id = 'px-frame-err';
-    b.setAttribute('data-testid', 'frame-error');
-    b.style.cssText = 'position:fixed;left:8px;right:8px;top:64px;z-index:1199;display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;background:#3a2c10;color:#ffe9b8;font:12px/1.4 ui-monospace,monospace;border:1px solid #7a5a1c;';
-    var t = document.createElement('span');
-    t.textContent = '3D error: ' + (err && err.message ? err.message : String(err)) + ' — app chalta rahega.';
-    var x = document.createElement('button');
-    x.type = 'button';
-    x.textContent = '×';
-    x.style.cssText = 'margin-left:auto;flex:none;width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:#ffe9b8;font-size:18px;';
-    x.addEventListener('click', function () { b.remove(); });
-    b.appendChild(t); b.appendChild(x);
-    document.body.appendChild(b);
+    try {
+      if (document.getElementById('px-frame-err')) return;
+      var b = document.createElement('div');
+      b.id = 'px-frame-err';
+      b.setAttribute('data-testid', 'frame-error');
+      b.style.cssText = 'position:fixed;left:8px;right:8px;top:64px;z-index:1199;display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;background:#3a2c10;color:#ffe9b8;font:12px/1.4 ui-monospace,monospace;border:1px solid #7a5a1c;';
+      var t = document.createElement('span');
+      var msg = (err && err.message ? err.message : String(err || 'unknown error'));
+      t.textContent = '3D error: ' + msg + ' — app chalta rahega.';
+      var x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = '×';
+      x.style.cssText = 'margin-left:auto;flex:none;width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:#ffe9b8;font-size:18px;';
+      x.addEventListener('click', function () { b.remove(); });
+      b.appendChild(t); b.appendChild(x);
+      (document.body || document.documentElement).appendChild(b);
+    } catch (_) { /* never throw from error boundary */ }
   }
   /* Android drops the WebGL context under GPU pressure / too many open tabs.
      The bundle never listens for it, so the canvas stays black for good.
@@ -268,7 +271,7 @@
          itself from inside this callback, so a throw would kill it forever
          (frozen viewport). Keep the chain alive and log the first error. */
       try {
-        cb(ts);
+        if (typeof cb === "function") cb(ts);
       } catch (err) {
         frameErrors++;
         if (frameErrors === 1) {
@@ -552,9 +555,18 @@
       }
     } catch (e) {}
   }
+  /* Click diagnostics: capture the state right after a UI interaction so
+     "click -> black screen" can be told apart from "buffer cleared". */
+  function onPointer(e) {
+    var target = describeEl(e.target);
+    var f0 = frames;
+    setTimeout(function () { clickSnap('down+80ms', target, f0, samplePixels()); }, 80);
+    setTimeout(function () { clickSnap('down+800ms', target, f0, samplePixels()); }, 800);
+  }
   if (DIAG) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', diagTick);
     else diagTick();
+    window.addEventListener('pointerdown', onPointer, true);
   } else if (REPORT) {
     [2000, 4500, 7500].forEach(function (ms) {
       setTimeout(function () { postSnapshot(); }, ms);
@@ -565,14 +577,6 @@
       if (document.visibilityState === 'hidden') return;
       postSnapshot();
     }, 3000);
-    /* Click diagnostics: capture the state right after a UI interaction so
-       "click -> black screen" can be told apart from "buffer cleared". */
-    function onPointer(e) {
-      var target = describeEl(e.target);
-      var f0 = frames;
-      setTimeout(function () { clickSnap('down+80ms', target, f0, samplePixels()); }, 80);
-      setTimeout(function () { clickSnap('down+800ms', target, f0, samplePixels()); }, 800);
-    }
     window.addEventListener('pointerdown', onPointer, true);
   }
 

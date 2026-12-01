@@ -10,6 +10,7 @@ export interface ApiProviderCard {
 	modelUrl: string;
 	endpointUrl: string;
 	model: string;
+	defaultModel?: string;
 	modelPresets: string[];
 	apiKey: string;
 	mode: RoutingMode;

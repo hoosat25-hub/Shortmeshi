@@ -750,7 +750,7 @@
 		<div class="ap">
 			<div class="asg">
 				{#each [[1280, 720], [1920, 1080], [2560, 1440]] as [w, h]}
-					<button class="s" class:on={$viewportStore.resolution[0] === w} onclick={() => viewportStore.setResolution([w, h])}>{w}×{h}</button>
+					<button class="s" class:on={$viewportStore.resolution[0] === w} onclick={() => viewportStore.setResolution(w, h)}>{w}×{h}</button>
 				{/each}
 			</div>
 			<button class="pa" onclick={snapshot} data-testid="snapshot">{@html ICONS.photo_chip}<span>Snapshot</span></button>

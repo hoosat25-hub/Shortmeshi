@@ -216,6 +216,10 @@ export function validateProject(input: unknown): ProjectFile {
 			children: Array.isArray(object.children) ? object.children.filter((child): child is string => typeof child === 'string') : [],
 			cameraProps: object.cameraProps && typeof object.cameraProps === 'object' ? {
 				fov: typeof object.cameraProps.fov === 'number' ? object.cameraProps.fov : 50,
+				near: typeof object.cameraProps.near === 'number' ? object.cameraProps.near : 0.1,
+				far: typeof object.cameraProps.far === 'number' ? object.cameraProps.far : 100,
+				ortho: object.cameraProps.ortho === true,
+				orthoScale: typeof object.cameraProps.orthoScale === 'number' ? object.cameraProps.orthoScale : 4,
 				targetId: typeof object.cameraProps.targetId === 'string' ? object.cameraProps.targetId : null,
 				targetOffset: numberTuple(object.cameraProps.targetOffset, [0, 0.5, 0]),
 				trackingMode: (['none', 'look_at', 'follow', 'orbit'].includes((object.cameraProps as any).trackingMode)

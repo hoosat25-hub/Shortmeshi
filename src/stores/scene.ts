@@ -48,6 +48,10 @@ import { timelineStore, type AnimationSnapshot } from './timeline';
 
 export interface CameraProps {
 	fov: number;
+	near?: number;
+	far?: number;
+	ortho?: boolean;
+	orthoScale?: number;
 	targetId: string | null;
 	targetOffset: [number, number, number];
 	trackingMode: 'none' | 'look_at' | 'follow' | 'orbit';
@@ -101,6 +105,16 @@ export interface SceneObject {
 	parent?: string;
 	children: string[];
 	cameraProps?: CameraProps;
+	creationParams?: Record<string, any>;
+	lightProps?: LightProps;
+}
+
+export interface LightProps {
+	type: string;
+	intensity: number;
+	color: string;
+	distance: number;
+	angle: number;
 }
 
 export interface SceneState {
@@ -196,6 +210,8 @@ export const PRIMITIVES: PrimitiveDefinition[] = [
 	{ type: 'speaker', label: 'Audio Speaker', icon: 'lamp', color: STUDIO_WHITE, category: 'More' },
 	{ type: 'coin', label: 'Coin Plate', icon: 'torus', color: STUDIO_WHITE, category: 'More' },
 ];
+
+export type CreationParams = Record<string, any>;
 
 export function defaultCreationParams(type: string): Record<string, any> {
 	switch (type) {
@@ -600,7 +616,12 @@ function createSceneStore() {
 						ortho: type === 'camera_ortho',
 						orthoScale: initParams.orthoScale ?? 4.0,
 						trackingMode: 'none',
-						trackingTargetId: null,
+						targetId: null,
+						targetOffset: [0, 0.5, 0],
+						followDistance: 4.5,
+						followHeight: 1.8,
+						damping: 0.1,
+						active: !state.objects.some((item) => item.cameraProps?.active),
 					};
 				}
 				state.objects.forEach((item) => (item.selected = false));
@@ -2498,9 +2519,9 @@ function createSceneStore() {
 				const cutTransform = evalMap.get(id);
 				const cutPose = {
 					time: splitTime,
-					position: cutTransform?.position ? [...cutTransform.position] as [number, number, number] : [...orig.position],
-					rotation: cutTransform?.rotation ? [...cutTransform.rotation] as [number, number, number] : [...orig.rotation],
-					scale: cutTransform?.scale ? [...cutTransform.scale] as [number, number, number] : [...orig.scale],
+					position: (cutTransform?.position ? [...cutTransform.position] : [...orig.position]) as [number, number, number],
+					rotation: (cutTransform?.rotation ? [...cutTransform.rotation] : [...orig.rotation]) as [number, number, number],
+					scale: (cutTransform?.scale ? [...cutTransform.scale] : [...orig.scale]) as [number, number, number],
 				};
 				if (!keysA.some((k) => Math.abs(k.time - splitTime) < 0.001)) keysA.push({ ...cutPose });
 				if (!keysB.some((k) => Math.abs(k.time - splitTime) < 0.001)) keysB.unshift({ ...cutPose });
@@ -2727,11 +2748,12 @@ function createSceneStore() {
 				} else if (state.elementMode === 'face') {
 					const fIdx = state.selectedFaces[0] ?? 0;
 					const face = mesh.faces[fIdx];
-					if (face && mesh.normals) {
-						const n0 = mesh.normals[face[0]];
+					const normals = mesh.normals;
+					if (face && normals) {
+						const n0 = normals[face[0]];
 						const matched: number[] = [];
 						mesh.faces.forEach((f, idx) => {
-							const n = mesh.normals[f[0]];
+							const n = normals[f[0]];
 							const dotProd = n0[0] * n[0] + n0[1] * n[1] + n0[2] * n[2];
 							if (dotProd > 0.85) matched.push(idx);
 						});

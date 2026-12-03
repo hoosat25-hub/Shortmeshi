@@ -101,7 +101,7 @@
 		| { kind: 'pinch'; distance: number; midX: number; midY: number }
 		| {
 				kind: 'transform';
-				tool: 'move' | 'rotate' | 'scale';
+				tool: 'move' | 'rotate' | 'scale' | 'universal';
 				hit: GizmoHit;
 				mode: GizmoMode;
 				lastX: number;
@@ -257,9 +257,9 @@
 							: null,
 					glowVersion: state.portionVersion,
 					selected: isSelected,
-					selectedFaces: elements ? cachedSet(`faces:${object.id}`, state.selectionVersion, state.selectedFaces) : null,
-					selectedEdges: elements ? cachedSet(`edges:${object.id}`, state.selectionVersion, state.selectedEdges) : null,
-					selectedVertices: elements ? cachedSet(`verts:${object.id}`, state.selectionVersion, state.selectedVertices) : null,
+					selectedFaces: elements ? cachedSet(`faces:${object.id}`, object.selectionVersion, state.selectedFaces) : null,
+					selectedEdges: elements ? cachedSet(`edges:${object.id}`, object.selectionVersion, state.selectedEdges) : null,
+					selectedVertices: elements ? cachedSet(`verts:${object.id}`, object.selectionVersion, state.selectedVertices) : null,
 					hoverKind: elements ? (state.hover?.kind ?? null) : null,
 					hoverIndex: elements ? (state.hover?.index ?? null) : null,
 					special: object.type === 'light' ? 'light' : object.type === 'camera' ? 'camera' : null,

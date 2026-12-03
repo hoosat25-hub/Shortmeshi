@@ -52,7 +52,6 @@ export interface CameraProps {
 	far?: number;
 	ortho?: boolean;
 	orthoScale?: number;
-	trackingTargetId?: string | null;
 	targetId?: string | null;
 	targetOffset?: [number, number, number];
 	trackingMode?: 'none' | 'look_at' | 'follow' | 'orbit';
@@ -61,9 +60,6 @@ export interface CameraProps {
 	damping?: number;
 	active?: boolean;
 }
-
-/** Creation parameters persisted on an object so it can be recreated from UI. */
-export type CreationParams = Record<string, any>;
 
 export interface LightProps {
 	type: 'point' | 'sun' | 'spot' | 'area' | 'ambient' | string;
@@ -214,6 +210,8 @@ export const PRIMITIVES: PrimitiveDefinition[] = [
 	{ type: 'speaker', label: 'Audio Speaker', icon: 'lamp', color: STUDIO_WHITE, category: 'More' },
 	{ type: 'coin', label: 'Coin Plate', icon: 'torus', color: STUDIO_WHITE, category: 'More' },
 ];
+
+export type CreationParams = Record<string, any>;
 
 export function defaultCreationParams(type: string): Record<string, any> {
 	switch (type) {
@@ -618,7 +616,12 @@ function createSceneStore() {
 						ortho: type === 'camera_ortho',
 						orthoScale: initParams.orthoScale ?? 4.0,
 						trackingMode: 'none',
-						trackingTargetId: null,
+						targetId: null,
+						targetOffset: [0, 0.5, 0],
+						followDistance: 4.5,
+						followHeight: 1.8,
+						damping: 0.1,
+						active: !state.objects.some((item) => item.cameraProps?.active),
 					};
 				}
 				state.objects.forEach((item) => (item.selected = false));

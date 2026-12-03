@@ -101,7 +101,7 @@
 		| { kind: 'pinch'; distance: number; midX: number; midY: number }
 		| {
 				kind: 'transform';
-				tool: 'move' | 'rotate' | 'scale';
+				tool: 'move' | 'rotate' | 'scale' | 'universal';
 				hit: GizmoHit;
 				mode: GizmoMode;
 				lastX: number;

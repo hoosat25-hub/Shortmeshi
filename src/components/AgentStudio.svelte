@@ -136,7 +136,7 @@
 				</button>
 				<button type="button" aria-label="Choose model" onclick={() => (settingsOpen = true)} style="margin-left:auto;margin-right:8px;height:34px;padding:0 10px;border-radius:17px;border:none;background:transparent;color:#B4BCCB;font-size:13px;font-weight:500;display:flex;align-items:center;gap:7px">
 					<span style="width:7px;height:7px;border-radius:50%;background:#2EE6B6"></span>
-					<span>{activeProvider?.defaultModel || 'Auto'}</span>
+					<span>{activeProvider?.model || 'Auto'}</span>
 					<svg class="ico" style="width:14px;height:14px;color:#6F7A8E" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
 				</button>
 				<button type="button" id="agent-send" aria-label="Send" onclick={runPrompt} data-testid="agent-send" style="width:40px;height:40px;border-radius:50%;border:none;background:#2EE6B6;color:#06231D;display:flex;align-items:center;justify-content:center">
